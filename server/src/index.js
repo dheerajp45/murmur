@@ -1,9 +1,15 @@
 // Murmur sync server - Cloudflare Worker + KV
-// POST /notes  { text }        -> save a note (auth required)
-// GET  /notes                 -> list recent notes (auth required)
-// DELETE /notes/<key>         -> delete a note (auth required)
-// GET  /murmur.apk            -> download the Android app
-// GET  /                      -> web viewer page
+// Multi-user: each person signs up and gets their own private note space.
+//
+// POST /auth/signup {username,password} -> {token, username}
+// POST /auth/login  {username,password} -> {token, username}
+// POST /auth/logout                    -> ok (auth required)
+// GET  /auth/me                        -> {username} (auth required)
+// POST /notes  { text }                -> save a note (auth required)
+// GET  /notes                          -> list my notes (auth required)
+// DELETE /notes/<key>                  -> delete my note (auth required)
+// GET  /murmur.apk                     -> download the Android app
+// GET  /                               -> web viewer page
 
 import { APK_BASE64 } from "./apk.js";
 
@@ -13,6 +19,9 @@ const CORS = {
   "Access-Control-Allow-Headers": "Content-Type, Authorization",
 };
 
+const SESSION_DAYS = 30;
+const USERNAME_RE = /^[a-z0-9_-]{3,30}$/;
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -20,13 +29,86 @@ function json(data, status = 200) {
   });
 }
 
-function authorized(request, env, url) {
-  const token = env.MURMUR_TOKEN;
-  if (!token) return true; // dev mode without token
+function randomHex(bytes) {
+  const a = new Uint8Array(bytes);
+  crypto.getRandomValues(a);
+  return Array.from(a, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function b64ToBytes(b64) {
+  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+}
+
+function bytesToB64(bytes) {
+  return btoa(String.fromCharCode(...bytes));
+}
+
+async function hashPassword(password, saltB64) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: b64ToBytes(saltB64), iterations: 100000 },
+    key,
+    256
+  );
+  return bytesToB64(new Uint8Array(bits));
+}
+
+async function getUser(env, username) {
+  const raw = await env.NOTES.get("user:" + username);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function createSession(env, username) {
+  const token = randomHex(24);
+  const now = Date.now();
+  await env.NOTES.put(
+    "session:" + token,
+    JSON.stringify({ username, createdAt: now, expiresAt: now + SESSION_DAYS * 86400000 }),
+    { expirationTtl: SESSION_DAYS * 86400 }
+  );
+  return token;
+}
+
+function bearer(request) {
   const header = request.headers.get("Authorization") || "";
-  const bearer = header.startsWith("Bearer ") ? header.slice(7) : "";
-  const q = url.searchParams.get("token") || "";
-  return bearer === token || q === token;
+  return header.startsWith("Bearer ") ? header.slice(7) : "";
+}
+
+async function sessionUser(request, env) {
+  const token = bearer(request);
+  if (!token) return null;
+  const raw = await env.NOTES.get("session:" + token);
+  if (!raw) return null;
+  try {
+    const s = JSON.parse(raw);
+    if (s.expiresAt < Date.now()) {
+      await env.NOTES.delete("session:" + token);
+      return null;
+    }
+    return s.username;
+  } catch {
+    return null;
+  }
+}
+
+async function readBody(request) {
+  try {
+    return await request.json();
+  } catch {
+    return null;
+  }
 }
 
 export default {
@@ -53,19 +135,60 @@ export default {
       });
     }
 
-    if (!authorized(request, env, url)) return json({ error: "unauthorized" }, 401);
+    // ---- auth ----
+    if (url.pathname === "/auth/signup" && request.method === "POST") {
+      const body = await readBody(request);
+      if (!body) return json({ error: "invalid json" }, 400);
+      const username = (body.username || "").toString().trim().toLowerCase();
+      const password = (body.password || "").toString();
+      if (!USERNAME_RE.test(username))
+        return json({ error: "username: 3-30 chars, letters/numbers/-/_ only" }, 400);
+      if (password.length < 6) return json({ error: "password must be at least 6 characters" }, 400);
+      if (await getUser(env, username)) return json({ error: "username already taken" }, 409);
+      const salt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+      const hash = await hashPassword(password, salt);
+      await env.NOTES.put(
+        "user:" + username,
+        JSON.stringify({ username, salt, hash, createdAt: Date.now() })
+      );
+      const token = await createSession(env, username);
+      return json({ token, username });
+    }
+
+    if (url.pathname === "/auth/login" && request.method === "POST") {
+      const body = await readBody(request);
+      if (!body) return json({ error: "invalid json" }, 400);
+      const username = (body.username || "").toString().trim().toLowerCase();
+      const password = (body.password || "").toString();
+      const user = await getUser(env, username);
+      if (!user) return json({ error: "wrong username or password" }, 401);
+      const hash = await hashPassword(password, user.salt);
+      if (hash !== user.hash) return json({ error: "wrong username or password" }, 401);
+      const token = await createSession(env, username);
+      return json({ token, username });
+    }
+
+    if (url.pathname === "/auth/logout" && request.method === "POST") {
+      const token = bearer(request);
+      if (token) await env.NOTES.delete("session:" + token);
+      return json({ ok: true });
+    }
+
+    // ---- everything below needs a session ----
+    const username = await sessionUser(request, env);
+    if (!username) return json({ error: "unauthorized" }, 401);
+
+    if (url.pathname === "/auth/me") return json({ username });
+
+    const prefix = "note:" + username + ":";
 
     if (url.pathname === "/notes" && request.method === "POST") {
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return json({ error: "invalid json" }, 400);
-      }
+      const body = await readBody(request);
+      if (!body) return json({ error: "invalid json" }, 400);
       const text = (body.text || "").toString().trim();
       if (!text) return json({ error: "empty text" }, 400);
       const now = Date.now();
-      const key = "note:" + String(now).padStart(13, "0") + ":" + Math.random().toString(36).slice(2, 8);
+      const key = prefix + String(now).padStart(13, "0") + ":" + randomHex(3);
       await env.NOTES.put(
         key,
         JSON.stringify({
@@ -78,7 +201,7 @@ export default {
     }
 
     if (url.pathname === "/notes" && request.method === "GET") {
-      const list = await env.NOTES.list({ prefix: "note:", limit: 500 });
+      const list = await env.NOTES.list({ prefix, limit: 500 });
       const keys = list.keys.map((k) => k.name).sort().reverse().slice(0, 100);
       const notes = [];
       for (const k of keys) {
@@ -94,6 +217,7 @@ export default {
 
     if (url.pathname.startsWith("/notes/") && request.method === "DELETE") {
       const key = decodeURIComponent(url.pathname.slice("/notes/".length));
+      if (!key.startsWith(prefix)) return json({ error: "not your note" }, 403);
       await env.NOTES.delete(key);
       return json({ ok: true });
     }
@@ -142,8 +266,8 @@ const viewerHtml = `<!doctype html>
     margin: 0; background: var(--bg); color: var(--text);
     font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
-  .mono, h1, .pill, .btn, .chip, .section-label, .section-count, .note .idx,
-  .empty, footer, input, .tokenbar p {
+  h1, .pill, .btn, .chip, .section-label, .section-count, .note .idx,
+  .empty, footer, input, .mono {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Cascadia Mono", monospace;
   }
   header { border-bottom: 1px solid var(--line); }
@@ -178,35 +302,33 @@ const viewerHtml = `<!doctype html>
     background: var(--btn-bg); color: var(--btn-text); border-color: var(--btn-bg);
   }
   .btn-primary:hover { opacity: .85; color: var(--btn-text); border-color: var(--btn-bg); }
+  .btn-link { border: none; background: none; padding: 0; color: var(--muted); text-decoration: underline; }
+  .btn-link:hover { color: var(--text); }
 
-  .tokenbar { max-width: 760px; margin: 20px auto 0; padding: 0 20px; display: none; }
-  .token-inner {
+  .authwrap { max-width: 380px; margin: 70px auto 0; padding: 0 20px; }
+  .authcard {
     background: var(--surface); border: 1px solid var(--line);
-    border-radius: 12px; padding: 16px;
+    border-radius: 12px; padding: 22px;
   }
-  .tokenbar p { margin: 0 0 10px; font-size: 11px; color: var(--muted); }
-  .tokenbar .row { display: flex; gap: 8px; }
+  .authcard h2 { margin: 0 0 4px; font-size: 14px; letter-spacing: .02em; }
+  .authcard .sub { margin: 0 0 18px; font-size: 12px; color: var(--muted); }
+  .authcard label { display: block; font-size: 10px; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--faint); margin: 12px 0 6px;
+    font-family: ui-monospace, Menlo, Consolas, monospace; }
   input {
-    flex: 1; padding: 10px 12px; font-size: 13px;
+    width: 100%; padding: 10px 12px; font-size: 13px;
     background: var(--surface-2); color: inherit;
     border: 1px solid var(--line); border-radius: 8px; outline: none;
     transition: border-color .12s;
   }
   input:focus { border-color: var(--faint); }
-  button {
-    cursor: pointer; font-family: inherit; color: inherit;
-    transition: color .12s, border-color .12s, background .12s;
-  }
+  .authcard .btn-primary { width: 100%; margin-top: 18px; padding: 11px; text-align: center; }
+  .authcard .swap { margin: 14px 0 0; font-size: 12px; color: var(--muted); text-align: center; }
+  .autherr { min-height: 18px; margin: 10px 0 0; font-size: 12px; color: #F87171; }
 
   main { max-width: 760px; margin: 0 auto; padding: 28px 20px 90px; }
-  .section-head {
-    display: flex; align-items: center; justify-content: space-between;
-    margin-bottom: 12px;
-  }
-  .section-label {
-    margin: 0; font-size: 10px; letter-spacing: .18em;
-    text-transform: uppercase; color: var(--faint);
-  }
+  .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .section-label { margin: 0; font-size: 10px; letter-spacing: .18em; text-transform: uppercase; color: var(--faint); }
   .section-count {
     font-size: 10px; color: var(--muted);
     background: var(--surface-2); border: 1px solid var(--line);
@@ -219,10 +341,7 @@ const viewerHtml = `<!doctype html>
     transition: border-color .15s;
   }
   .note:hover { border-color: var(--line-strong); }
-  .note .idx {
-    position: absolute; top: 16px; right: 16px;
-    font-size: 10px; color: var(--faint);
-  }
+  .note .idx { position: absolute; top: 16px; right: 16px; font-size: 10px; color: var(--faint); }
   .note .text { margin: 0; padding-right: 30px; white-space: pre-wrap; line-height: 1.6; }
   .meta { display: flex; align-items: center; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
   .chip {
@@ -242,7 +361,6 @@ const viewerHtml = `<!doctype html>
     background: transparent; border: 1px solid transparent; color: var(--faint);
   }
   .del:hover { color: #F87171; border-color: rgba(248,113,113,.35); background: rgba(248,113,113,.08); }
-
   .empty {
     background: var(--surface); border: 1px dashed var(--line-strong);
     border-radius: 12px; padding: 70px 20px; text-align: center;
@@ -250,13 +368,13 @@ const viewerHtml = `<!doctype html>
   }
   .empty p { margin: 0 0 8px; }
   .empty .hint { font-size: 11px; color: var(--faint); }
-
   footer { border-top: 1px solid var(--line); }
   .footer-inner {
     max-width: 760px; margin: 0 auto; padding: 18px 20px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 10px; color: var(--faint);
+    font-family: ui-monospace, Menlo, Consolas, monospace;
   }
+  .hidden { display: none !important; }
   @media (max-width: 520px) {
     .header-inner { padding: 16px; }
     .actions { width: 100%; justify-content: space-between; }
@@ -271,23 +389,28 @@ const viewerHtml = `<!doctype html>
       <p>speak on your phone - read here</p>
     </div>
     <div class="actions">
-      <span id="status" class="pill">connecting</span>
+      <span id="status" class="pill off">offline</span>
       <a class="btn btn-primary" href="/murmur.apk">get the android app</a>
+      <button id="logout" class="btn hidden">log out</button>
     </div>
   </div>
 </header>
 
-<section id="tokenbar" class="tokenbar">
-  <div class="token-inner">
-    <p>private space - paste your murmur token once:</p>
-    <div class="row">
-      <input id="token" type="password" placeholder="mr-..." autocomplete="off">
-      <button class="btn btn-primary" id="savetoken">unlock</button>
-    </div>
+<section id="authwrap" class="authwrap hidden">
+  <div class="authcard">
+    <h2 id="authtitle">Welcome</h2>
+    <p class="sub" id="authsub">Log in to see your notes.</p>
+    <label for="username">username</label>
+    <input id="username" autocomplete="username" autocapitalize="none" spellcheck="false">
+    <label for="password">password</label>
+    <input id="password" type="password" autocomplete="current-password">
+    <button id="authbtn" class="btn btn-primary">log in</button>
+    <p class="swap"><button id="swap" class="btn-link">create an account instead</button></p>
+    <p id="autherr" class="autherr"></p>
   </div>
 </section>
 
-<main>
+<main id="main" class="hidden">
   <div class="section-head">
     <p class="section-label">notes</p>
     <span id="count" class="section-count">00</span>
@@ -301,28 +424,80 @@ const viewerHtml = `<!doctype html>
 
 <script>
 (function () {
-  var qToken = new URLSearchParams(location.search).get("token");
-  if (qToken) {
-    localStorage.setItem("murmur_token", qToken);
-    history.replaceState(null, "", "/");
-  }
-  var token = localStorage.getItem("murmur_token") || "";
-  var tokenbar = document.getElementById("tokenbar");
-  var tokenInput = document.getElementById("token");
+  var session = localStorage.getItem("murmur_session") || "";
+  var username = localStorage.getItem("murmur_user") || "";
+  var signupMode = false;
+
   var statusEl = document.getElementById("status");
+  var authwrap = document.getElementById("authwrap");
+  var mainEl = document.getElementById("main");
+  var logoutBtn = document.getElementById("logout");
   var notesEl = document.getElementById("notes");
   var countEl = document.getElementById("count");
+  var authErr = document.getElementById("autherr");
   var lastJson = "";
 
-  if (!token) tokenbar.style.display = "block";
-  document.getElementById("savetoken").onclick = function () {
-    token = tokenInput.value.trim();
-    localStorage.setItem("murmur_token", token);
-    tokenbar.style.display = "none";
+  function authHeader() { return session ? { "Authorization": "Bearer " + session } : {}; }
+
+  function showAuth() {
+    session = ""; username = "";
+    localStorage.removeItem("murmur_session");
+    localStorage.removeItem("murmur_user");
+    authwrap.classList.remove("hidden");
+    mainEl.classList.add("hidden");
+    logoutBtn.classList.add("hidden");
+    statusEl.textContent = "signed out";
+    statusEl.classList.add("off");
+  }
+
+  function showNotes() {
+    authwrap.classList.add("hidden");
+    mainEl.classList.remove("hidden");
+    logoutBtn.classList.remove("hidden");
+    lastJson = "";
     refresh();
+  }
+
+  document.getElementById("swap").onclick = function () {
+    signupMode = !signupMode;
+    document.getElementById("authtitle").textContent = signupMode ? "Create account" : "Welcome";
+    document.getElementById("authsub").textContent = signupMode
+      ? "Pick a username and password - your notes are private to you."
+      : "Log in to see your notes.";
+    document.getElementById("authbtn").textContent = signupMode ? "sign up" : "log in";
+    this.textContent = signupMode ? "log in instead" : "create an account instead";
+    authErr.textContent = "";
   };
 
-  function authHeader() { return token ? { "Authorization": "Bearer " + token } : {}; }
+  document.getElementById("authbtn").onclick = function () {
+    var u = document.getElementById("username").value.trim();
+    var p = document.getElementById("password").value;
+    authErr.textContent = "";
+    if (!u || !p) { authErr.textContent = "enter username and password"; return; }
+    fetch("/auth/" + (signupMode ? "signup" : "login"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: u, password: p })
+    })
+      .then(function (r) {
+        return r.json().then(function (d) {
+          if (!r.ok) throw new Error(d.error || "failed");
+          return d;
+        });
+      })
+      .then(function (d) {
+        session = d.token; username = d.username;
+        localStorage.setItem("murmur_session", session);
+        localStorage.setItem("murmur_user", username);
+        document.getElementById("password").value = "";
+        showNotes();
+      })
+      .catch(function (e) { authErr.textContent = e.message; });
+  };
+
+  logoutBtn.onclick = function () {
+    fetch("/auth/logout", { method: "POST", headers: authHeader() }).then(showAuth);
+  };
 
   function ago(ts) {
     var s = Math.max(1, Math.round((Date.now() - ts) / 1000));
@@ -392,31 +567,27 @@ const viewerHtml = `<!doctype html>
   }
 
   function refresh() {
+    if (!session) return;
     fetch("/notes", { headers: authHeader() })
       .then(function (r) {
-        if (r.status === 401) {
-          tokenbar.style.display = "block";
-          statusEl.textContent = "token needed";
-          statusEl.classList.add("off");
-          throw new Error("unauthorized");
-        }
+        if (r.status === 401) { showAuth(); throw new Error("unauthorized"); }
         return r.json();
       })
       .then(function (data) {
-        statusEl.textContent = "live";
+        statusEl.textContent = "live - " + username;
         statusEl.classList.remove("off");
         var j = JSON.stringify(data.notes);
         if (j !== lastJson) { lastJson = j; render(data.notes); }
       })
       .catch(function () {
-        if (token) {
+        if (session) {
           statusEl.textContent = "reconnecting";
           statusEl.classList.add("off");
         }
       });
   }
 
-  refresh();
+  if (session) showNotes(); else showAuth();
   setInterval(refresh, 3000);
 })();
 </script>

@@ -35,6 +35,9 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -46,7 +49,6 @@ public class MainActivity extends Activity {
 
     // Filled in at deploy time; can also be changed in the app's server settings.
     private static final String DEFAULT_SERVER = "https://murmur.dheerajp45.workers.dev";
-    private static final String DEFAULT_TOKEN = "mr-1b3ba86640ed420f9884c115";
 
     private static final int REQ_MIC = 1;
     private static final String PREFS = "murmur";
@@ -61,7 +63,7 @@ public class MainActivity extends Activity {
 
     private SharedPreferences prefs;
     private boolean night;
-    private int cBg, cText, cMuted, cFaint, cLine;
+    private int cBg, cText, cMuted, cFaint, cLine, cSurface, cSurface2;
 
     private TextView status;
     private TextView live;
@@ -73,6 +75,17 @@ public class MainActivity extends Activity {
     private SpeechRecognizer recognizer;
     private String lang = "auto";
     private boolean listening = false;
+
+    // auth screen state
+    private boolean signupMode = false;
+    private EditText authUser;
+    private EditText authPass;
+    private Button authBtn;
+    private Button authSwap;
+    private TextView authTitle;
+    private TextView authSub;
+    private TextView authErr;
+    private String lastAuthError = "could not connect";
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -104,6 +117,8 @@ public class MainActivity extends Activity {
         cMuted = Color.parseColor(night ? "#8A8A8E" : "#6B6B70");
         cFaint = Color.parseColor(night ? "#55555C" : "#9A9AA0");
         cLine = Color.parseColor(night ? "#222226" : "#E4E4E2");
+        cSurface = Color.parseColor(night ? "#121215" : "#FFFFFF");
+        cSurface2 = Color.parseColor(night ? "#17171B" : "#F0F0EE");
     }
 
     @Override
@@ -130,7 +145,7 @@ public class MainActivity extends Activity {
 
     private void handleShareIntent(Intent intent) {
         if (intent != null && Intent.ACTION_SEND.equals(intent.getAction())
-                && "text/plain".equals(intent.getType())) {
+                && "text/plain".equals(intent.getType()) && input != null) {
             String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
             if (shared != null && !shared.isEmpty()) {
                 input.setText(shared);
@@ -156,22 +171,36 @@ public class MainActivity extends Activity {
         return d;
     }
 
-    private void styleChip(Button b, boolean selected) {
-        b.setBackground(selected ? rect(cText, 6) : rectStroke(Color.TRANSPARENT, 6, cLine));
-        b.setTextColor(selected ? cBg : cMuted);
+    private String session() {
+        return prefs.getString("session", "");
     }
 
+    private String username() {
+        return prefs.getString("username", "");
+    }
+
+    private String server() {
+        return prefs.getString("server", DEFAULT_SERVER);
+    }
+
+    // ---------- screens ----------
+
     private void buildUi() {
-        ScrollView scroll = new ScrollView(this);
+        if (session().isEmpty()) buildAuthUi();
+        else buildNotesUi();
+    }
+
+    private LinearLayout newRoot(ScrollView scroll) {
         scroll.setBackgroundColor(cBg);
         scroll.setFillViewport(true);
-
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(20), dp(24), dp(20), dp(28));
         scroll.addView(root);
+        return root;
+    }
 
-        // Header: wordmark + settings
+    private void addHeader(LinearLayout root) {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -201,6 +230,108 @@ public class MainActivity extends Activity {
         subtitle.setTextColor(cMuted);
         subtitle.setPadding(0, dp(4), 0, dp(20));
         root.addView(subtitle);
+    }
+
+    private void buildAuthUi() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout root = newRoot(scroll);
+        addHeader(root);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(18), dp(18), dp(18), dp(18));
+        card.setBackground(rectStroke(cSurface, 12, cLine));
+
+        authTitle = new TextView(this);
+        authTitle.setText(signupMode ? "create account" : "welcome");
+        authTitle.setTextSize(15);
+        authTitle.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        authTitle.setTextColor(cText);
+        card.addView(authTitle);
+
+        authSub = new TextView(this);
+        authSub.setText(signupMode
+                ? "pick a username and password - your notes are private to you"
+                : "log in to see your notes");
+        authSub.setTextSize(11);
+        authSub.setTextColor(cMuted);
+        authSub.setPadding(0, dp(4), 0, dp(10));
+        card.addView(authSub);
+
+        card.addView(label("username"));
+        authUser = new EditText(this);
+        authUser.setHint("your name");
+        styleInput(authUser);
+        authUser.setInputType(InputType.TYPE_CLASS_TEXT);
+        card.addView(authUser);
+
+        card.addView(label("password"));
+        authPass = new EditText(this);
+        authPass.setHint("at least 6 characters");
+        styleInput(authPass);
+        authPass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        card.addView(authPass);
+
+        authBtn = new Button(this);
+        authBtn.setText(signupMode ? "sign up" : "log in");
+        authBtn.setTextSize(13);
+        authBtn.setTypeface(Typeface.MONOSPACE);
+        authBtn.setTextColor(cBg);
+        authBtn.setAllCaps(false);
+        authBtn.setBackground(rect(cText, 6));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        blp.topMargin = dp(16);
+        authBtn.setLayoutParams(blp);
+        authBtn.setOnClickListener(v -> doAuth());
+        card.addView(authBtn);
+
+        authSwap = new Button(this);
+        authSwap.setText(signupMode ? "log in instead" : "create an account instead");
+        authSwap.setTextSize(11);
+        authSwap.setAllCaps(false);
+        authSwap.setTextColor(cMuted);
+        authSwap.setBackground(rect(Color.TRANSPARENT, 6));
+        authSwap.setOnClickListener(v -> {
+            signupMode = !signupMode;
+            buildAuthUi();
+        });
+        card.addView(authSwap);
+
+        authErr = new TextView(this);
+        authErr.setTextSize(11);
+        authErr.setTextColor(COLOR_RED);
+        authErr.setMinHeight(dp(18));
+        authErr.setPadding(dp(2), dp(8), 0, 0);
+        card.addView(authErr);
+
+        root.addView(card);
+        setContentView(scroll);
+    }
+
+    private TextView label(String text) {
+        TextView t = new TextView(this);
+        t.setText(text.toUpperCase());
+        t.setTextSize(10);
+        t.setLetterSpacing(0.14f);
+        t.setTypeface(Typeface.MONOSPACE);
+        t.setTextColor(cFaint);
+        t.setPadding(dp(2), dp(12), 0, dp(6));
+        return t;
+    }
+
+    private void styleInput(EditText e) {
+        e.setTextSize(14);
+        e.setTextColor(cText);
+        e.setHintTextColor(cFaint);
+        e.setBackground(rectStroke(cSurface2, 8, cLine));
+        e.setPadding(dp(12), dp(10), dp(12), dp(10));
+    }
+
+    private void buildNotesUi() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout root = newRoot(scroll);
+        addHeader(root);
 
         // Language chips
         LinearLayout langRow = new LinearLayout(this);
@@ -268,7 +399,7 @@ public class MainActivity extends Activity {
         input.setGravity(Gravity.TOP);
         input.setTextSize(15);
         input.setPadding(dp(12), dp(12), dp(12), dp(12));
-        input.setBackground(rectStroke(Color.TRANSPARENT, 6, cLine));
+        input.setBackground(rectStroke(cSurface, 6, cLine));
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(150));
@@ -318,7 +449,7 @@ public class MainActivity extends Activity {
         root.addView(saveBtn);
 
         TextView footer = new TextView(this);
-        footer.setText("syncs to " + DEFAULT_SERVER.replace("https://", ""));
+        footer.setText("signed in as " + username() + " - " + server().replace("https://", ""));
         footer.setTextSize(10);
         footer.setTypeface(Typeface.MONOSPACE);
         footer.setTextColor(cFaint);
@@ -331,7 +462,9 @@ public class MainActivity extends Activity {
 
     private void updateLangButtons() {
         for (int i = 0; i < LANGS.length; i++) {
-            styleChip(langBtns[i], LANGS[i][0].equals(lang));
+            boolean selected = LANGS[i][0].equals(lang);
+            langBtns[i].setBackground(selected ? rect(cText, 6) : rectStroke(Color.TRANSPARENT, 6, cLine));
+            langBtns[i].setTextColor(selected ? cBg : cMuted);
         }
     }
 
@@ -344,6 +477,77 @@ public class MainActivity extends Activity {
         micBtn.setImageResource(listening ? R.drawable.ic_stop : R.drawable.ic_mic);
         micBtn.setImageTintList(ColorStateList.valueOf(listening ? Color.WHITE : cBg));
     }
+
+    // ---------- auth ----------
+
+    private void doAuth() {
+        String u = authUser.getText().toString().trim();
+        String p = authPass.getText().toString();
+        if (u.isEmpty() || p.isEmpty()) {
+            authErr.setText("enter username and password");
+            return;
+        }
+        authBtn.setEnabled(false);
+        authErr.setText("");
+        final boolean signup = signupMode;
+        executor.execute(() -> {
+            String[] result = authRequest(signup ? "/auth/signup" : "/auth/login", u, p);
+            main.post(() -> {
+                if (result != null) {
+                    prefs.edit()
+                            .putString("session", result[0])
+                            .putString("username", result[1])
+                            .apply();
+                    buildUi();
+                    flushQueue();
+                } else {
+                    authBtn.setEnabled(true);
+                    authErr.setText(lastAuthError);
+                }
+            });
+        });
+    }
+
+    private String[] authRequest(String path, String user, String pass) {
+        HttpURLConnection c = null;
+        try {
+            URL url = new URL(server().replaceAll("/+$", "") + path);
+            c = (HttpURLConnection) url.openConnection();
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(10000);
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            JSONObject body = new JSONObject();
+            body.put("username", user);
+            body.put("password", pass);
+            try (OutputStream os = c.getOutputStream()) {
+                os.write(body.toString().getBytes("UTF-8"));
+            }
+            int code = c.getResponseCode();
+            InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            StringBuilder sb = new StringBuilder();
+            if (is != null) {
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(is, "UTF-8"))) {
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                }
+            }
+            JSONObject resp = new JSONObject(sb.toString());
+            if (code >= 200 && code < 300) {
+                return new String[]{resp.getString("token"), resp.getString("username")};
+            }
+            lastAuthError = resp.optString("error", "failed");
+            return null;
+        } catch (Exception e) {
+            lastAuthError = "could not connect to server";
+            return null;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    // ---------- speech ----------
 
     private void startListening() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -489,13 +693,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String server() {
-        return prefs.getString("server", DEFAULT_SERVER);
-    }
-
-    private String token() {
-        return prefs.getString("token", DEFAULT_TOKEN);
-    }
+    // ---------- sync ----------
 
     private void saveNote() {
         String text = input.getText().toString().trim();
@@ -503,18 +701,19 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Nothing to save", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (server().isEmpty()) {
-            status.setText("set your server URL first");
-            openSettings();
-            return;
-        }
         saveBtn.setEnabled(false);
         status.setText("saving...");
         executor.execute(() -> {
-            boolean ok = postNote(text);
+            int code = postNote(text);
             main.post(() -> {
+                if (code == 401) {
+                    Toast.makeText(this, "Session expired - log in again", Toast.LENGTH_LONG).show();
+                    prefs.edit().remove("session").remove("username").apply();
+                    buildUi();
+                    return;
+                }
                 saveBtn.setEnabled(true);
-                if (ok) {
+                if (code >= 200 && code < 300) {
                     input.setText("");
                     status.setText("saved - check your laptop");
                     flushQueue();
@@ -527,7 +726,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    private boolean postNote(String text) {
+    private int postNote(String text) {
         HttpURLConnection c = null;
         try {
             String base = server().replaceAll("/+$", "");
@@ -538,18 +737,16 @@ public class MainActivity extends Activity {
             c.setReadTimeout(10000);
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type", "application/json");
-            String t = token();
-            if (!t.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + t);
+            c.setRequestProperty("Authorization", "Bearer " + session());
             JSONObject body = new JSONObject();
             body.put("text", text);
             body.put("device", Build.MODEL);
             try (OutputStream os = c.getOutputStream()) {
                 os.write(body.toString().getBytes("UTF-8"));
             }
-            int code = c.getResponseCode();
-            return code >= 200 && code < 300;
+            return c.getResponseCode();
         } catch (Exception e) {
-            return false;
+            return -1;
         } finally {
             if (c != null) c.disconnect();
         }
@@ -564,15 +761,18 @@ public class MainActivity extends Activity {
     }
 
     private void flushQueue() {
+        if (session().isEmpty()) return;
         String raw = prefs.getString("queue", "[]");
         try {
             JSONArray arr = new JSONArray(raw);
-            if (arr.length() == 0 || server().isEmpty()) return;
+            if (arr.length() == 0) return;
             executor.execute(() -> {
                 JSONArray left = new JSONArray();
                 for (int i = 0; i < arr.length(); i++) {
                     String t = arr.optString(i);
-                    if (!t.isEmpty() && !postNote(t)) left.put(t);
+                    if (t.isEmpty()) continue;
+                    int code = postNote(t);
+                    if (code == 401 || code == -1 || (code >= 500)) left.put(t);
                 }
                 prefs.edit().putString("queue", left.toString()).apply();
             });
@@ -590,27 +790,22 @@ public class MainActivity extends Activity {
         serverInput.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
         box.addView(serverInput);
 
-        EditText tokenInput = new EditText(this);
-        tokenInput.setHint("secret token");
-        tokenInput.setText(token());
-        tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        box.addView(tokenInput);
-
         int dialogTheme = night
                 ? android.R.style.Theme_Material_Dialog_Alert
                 : android.R.style.Theme_Material_Light_Dialog_Alert;
 
-        new AlertDialog.Builder(this, dialogTheme)
+        AlertDialog.Builder b = new AlertDialog.Builder(this, dialogTheme)
                 .setTitle("Server settings")
                 .setView(box)
-                .setPositiveButton("Save", (d, w) -> {
-                    prefs.edit()
-                            .putString("server", serverInput.getText().toString().trim())
-                            .putString("token", tokenInput.getText().toString().trim())
-                            .apply();
-                    flushQueue();
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+                .setPositiveButton("Save", (d, w) ->
+                        prefs.edit().putString("server", serverInput.getText().toString().trim()).apply())
+                .setNegativeButton("Cancel", null);
+        if (!session().isEmpty()) {
+            b.setNeutralButton("Log out", (d, w) -> {
+                prefs.edit().remove("session").remove("username").apply();
+                buildUi();
+            });
+        }
+        b.show();
     }
 }

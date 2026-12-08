@@ -58,6 +58,12 @@ npx wrangler deploy
 Your viewer will be at `https://murmur.<your-subdomain>.workers.dev`.
 Put the same URL + token into the app's Server settings.
 
+## Accounts
+
+Each person creates an account (username + password) in the app or on the website.
+Notes are private per user: stored under `note:<username>:...` in KV, sessions under
+`session:<token>` (30-day expiry). Passwords are hashed with PBKDF2-SHA256.
+
 ## CI/CD (GitHub Actions)
 
 `.github/workflows/deploy.yml` runs on every push to `main` (or manually from the Actions tab):
