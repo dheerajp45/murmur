@@ -2,6 +2,8 @@
 
 Speak on your phone, read it on your laptop. Cross-device voice notes.
 
+Live: **https://murmur.dheerajp45.workers.dev**
+
 - **Phone app (Android):** tap the mic, speak in English / Telugu / Hindi, edit the text, tap Save.
 - **Server:** Cloudflare Worker + KV storage (free tier) with a web viewer page.
 - **Laptop:** open the viewer URL - notes appear automatically, each with a Copy button.

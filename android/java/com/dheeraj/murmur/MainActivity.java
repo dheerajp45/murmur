@@ -45,7 +45,7 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity {
 
     // Filled in at deploy time; can also be changed in the app's server settings.
-    private static final String DEFAULT_SERVER = "https://murmur.dheerajpanyam45.workers.dev";
+    private static final String DEFAULT_SERVER = "https://murmur.dheerajp45.workers.dev";
     private static final String DEFAULT_TOKEN = "mr-1b3ba86640ed420f9884c115";
 
     private static final int REQ_MIC = 1;
