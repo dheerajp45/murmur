@@ -107,50 +107,198 @@ const viewerHtml = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Murmur - your spoken notes</title>
+<title>Murmur</title>
 <style>
-  :root { color-scheme: dark; }
+  :root {
+    color-scheme: dark;
+    --bg: #0B0B0D;
+    --surface: #121215;
+    --surface-2: #17171B;
+    --line: #232329;
+    --line-strong: #303038;
+    --text: #EDEDEF;
+    --muted: #9A9AA2;
+    --faint: #5C5C66;
+    --btn-bg: #EDEDEF;
+    --btn-text: #0B0B0D;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme: light;
+      --bg: #F7F7F5;
+      --surface: #FFFFFF;
+      --surface-2: #F0F0EE;
+      --line: #E4E4E0;
+      --line-strong: #D2D2CC;
+      --text: #161618;
+      --muted: #66666E;
+      --faint: #9A9AA0;
+      --btn-bg: #161618;
+      --btn-text: #F7F7F5;
+    }
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-         background: #0f1115; color: #e7e9ee; }
-  header { padding: 20px 24px; border-bottom: 1px solid #23262e; display: flex;
-           align-items: baseline; gap: 12px; flex-wrap: wrap; }
-  h1 { margin: 0; font-size: 20px; letter-spacing: .3px; }
-  h1 span { color: #8a8f9c; font-weight: 400; font-size: 13px; margin-left: 8px; }
-  #status { margin-left: auto; font-size: 12px; color: #8a8f9c; }
-  .getapp { display: inline-block; text-decoration: none; background: #5b5bd6; border: 1px solid #5b5bd6;
-            color: #fff; border-radius: 8px; padding: 8px 12px; font-size: 13px; }
-  .getapp:hover { background: #4a4ac4; }
-  #tokenbar { padding: 14px 24px; display: none; gap: 8px; align-items: center;
-              border-bottom: 1px solid #23262e; }
-  #tokenbar input { flex: 1; max-width: 420px; padding: 8px 10px; border-radius: 8px;
-                    border: 1px solid #2c303a; background: #151821; color: inherit; }
-  button { cursor: pointer; border: 1px solid #2c303a; background: #1b1f29; color: inherit;
-           border-radius: 8px; padding: 8px 12px; font-size: 13px; }
-  button:hover { background: #232838; }
-  button.primary { background: #5b5bd6; border-color: #5b5bd6; }
-  main { max-width: 820px; margin: 0 auto; padding: 20px 24px 80px; }
-  .note { background: #151821; border: 1px solid #23262e; border-radius: 12px;
-          padding: 14px 16px; margin-bottom: 12px; }
-  .note .text { white-space: pre-wrap; line-height: 1.5; font-size: 15px; }
-  .note .meta { display: flex; align-items: center; gap: 10px; margin-top: 10px;
-                font-size: 12px; color: #8a8f9c; }
-  .note .meta .spacer { flex: 1; }
-  .empty { color: #8a8f9c; text-align: center; padding: 60px 0; }
-  .copied { color: #4ade80 !important; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .mono, h1, .pill, .btn, .chip, .section-label, .section-count, .note .idx,
+  .empty, footer, input, .tokenbar p {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Cascadia Mono", monospace;
+  }
+  header { border-bottom: 1px solid var(--line); }
+  .header-inner {
+    max-width: 760px; margin: 0 auto; padding: 22px 20px;
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  }
+  .brand { min-width: 200px; flex: 1; }
+  .brand h1 {
+    margin: 0; font-size: 13px; font-weight: 600;
+    letter-spacing: .24em; text-transform: uppercase;
+  }
+  .brand p { margin: 5px 0 0; font-size: 12px; color: var(--muted); }
+  .actions { margin-left: auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .pill {
+    font-size: 10px; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--muted); padding: 7px 11px; border-radius: 999px;
+    background: var(--surface-2); border: 1px solid var(--line);
+    white-space: nowrap;
+  }
+  .pill::before { content: "● "; color: #4ADE80; }
+  .pill.off::before { color: #F87171; }
+  .btn {
+    display: inline-block; text-decoration: none; cursor: pointer;
+    font-size: 12px; font-weight: 500; line-height: 1;
+    padding: 9px 13px; border-radius: 8px;
+    border: 1px solid var(--line-strong); background: transparent; color: var(--muted);
+    transition: color .12s, border-color .12s, opacity .12s;
+  }
+  .btn:hover { color: var(--text); border-color: var(--faint); }
+  .btn-primary {
+    background: var(--btn-bg); color: var(--btn-text); border-color: var(--btn-bg);
+  }
+  .btn-primary:hover { opacity: .85; color: var(--btn-text); border-color: var(--btn-bg); }
+
+  .tokenbar { max-width: 760px; margin: 20px auto 0; padding: 0 20px; display: none; }
+  .token-inner {
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: 12px; padding: 16px;
+  }
+  .tokenbar p { margin: 0 0 10px; font-size: 11px; color: var(--muted); }
+  .tokenbar .row { display: flex; gap: 8px; }
+  input {
+    flex: 1; padding: 10px 12px; font-size: 13px;
+    background: var(--surface-2); color: inherit;
+    border: 1px solid var(--line); border-radius: 8px; outline: none;
+    transition: border-color .12s;
+  }
+  input:focus { border-color: var(--faint); }
+  button {
+    cursor: pointer; font-family: inherit; color: inherit;
+    transition: color .12s, border-color .12s, background .12s;
+  }
+
+  main { max-width: 760px; margin: 0 auto; padding: 28px 20px 90px; }
+  .section-head {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .section-label {
+    margin: 0; font-size: 10px; letter-spacing: .18em;
+    text-transform: uppercase; color: var(--faint);
+  }
+  .section-count {
+    font-size: 10px; color: var(--muted);
+    background: var(--surface-2); border: 1px solid var(--line);
+    border-radius: 999px; padding: 2px 8px;
+  }
+  .note {
+    position: relative;
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: 12px; padding: 16px 18px; margin-bottom: 10px;
+    transition: border-color .15s;
+  }
+  .note:hover { border-color: var(--line-strong); }
+  .note .idx {
+    position: absolute; top: 16px; right: 16px;
+    font-size: 10px; color: var(--faint);
+  }
+  .note .text { margin: 0; padding-right: 30px; white-space: pre-wrap; line-height: 1.6; }
+  .meta { display: flex; align-items: center; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+  .chip {
+    font-size: 10px; color: var(--muted);
+    background: var(--surface-2); border: 1px solid var(--line);
+    border-radius: 999px; padding: 3px 9px;
+  }
+  .meta .spacer { flex: 1; }
+  .copy {
+    font-size: 11px; padding: 6px 11px; border-radius: 8px;
+    background: var(--surface-2); border: 1px solid var(--line-strong); color: var(--text);
+  }
+  .copy:hover { border-color: var(--faint); }
+  .copy.copied { color: #4ADE80; border-color: rgba(74,222,128,.4); }
+  .del {
+    font-size: 11px; padding: 6px 9px; border-radius: 8px;
+    background: transparent; border: 1px solid transparent; color: var(--faint);
+  }
+  .del:hover { color: #F87171; border-color: rgba(248,113,113,.35); background: rgba(248,113,113,.08); }
+
+  .empty {
+    background: var(--surface); border: 1px dashed var(--line-strong);
+    border-radius: 12px; padding: 70px 20px; text-align: center;
+    color: var(--muted); font-size: 13px;
+  }
+  .empty p { margin: 0 0 8px; }
+  .empty .hint { font-size: 11px; color: var(--faint); }
+
+  footer { border-top: 1px solid var(--line); }
+  .footer-inner {
+    max-width: 760px; margin: 0 auto; padding: 18px 20px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 10px; color: var(--faint);
+  }
+  @media (max-width: 520px) {
+    .header-inner { padding: 16px; }
+    .actions { width: 100%; justify-content: space-between; }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1>Murmur<span>speak on your phone, read here</span></h1>
-  <a class="getapp" href="/murmur.apk">⬇ Get the Android app</a>
-  <div id="status">connecting...</div>
+  <div class="header-inner">
+    <div class="brand">
+      <h1>Murmur</h1>
+      <p>speak on your phone - read here</p>
+    </div>
+    <div class="actions">
+      <span id="status" class="pill">connecting</span>
+      <a class="btn btn-primary" href="/murmur.apk">get the android app</a>
+    </div>
+  </div>
 </header>
-<div id="tokenbar">
-  <input id="token" type="password" placeholder="Paste your Murmur token">
-  <button class="primary" id="savetoken">Save</button>
-</div>
-<main id="notes"><div class="empty">Loading...</div></main>
+
+<section id="tokenbar" class="tokenbar">
+  <div class="token-inner">
+    <p>private space - paste your murmur token once:</p>
+    <div class="row">
+      <input id="token" type="password" placeholder="mr-..." autocomplete="off">
+      <button class="btn btn-primary" id="savetoken">unlock</button>
+    </div>
+  </div>
+</section>
+
+<main>
+  <div class="section-head">
+    <p class="section-label">notes</p>
+    <span id="count" class="section-count">00</span>
+  </div>
+  <div id="notes"></div>
+</main>
+
+<footer>
+  <div class="footer-inner">notes stay in your own cloudflare account</div>
+</footer>
+
 <script>
 (function () {
   var qToken = new URLSearchParams(location.search).get("token");
@@ -163,9 +311,10 @@ const viewerHtml = `<!doctype html>
   var tokenInput = document.getElementById("token");
   var statusEl = document.getElementById("status");
   var notesEl = document.getElementById("notes");
+  var countEl = document.getElementById("count");
   var lastJson = "";
 
-  if (!token) tokenbar.style.display = "flex";
+  if (!token) tokenbar.style.display = "block";
   document.getElementById("savetoken").onclick = function () {
     token = tokenInput.value.trim();
     localStorage.setItem("murmur_token", token);
@@ -185,12 +334,13 @@ const viewerHtml = `<!doctype html>
     return Math.round(h / 24) + "d ago";
   }
 
+  function pad(n) { return n < 10 ? "0" + n : "" + n; }
+
   function copyText(t, btn) {
     function done() {
-      var old = btn.textContent;
-      btn.textContent = "Copied!";
       btn.classList.add("copied");
-      setTimeout(function () { btn.textContent = old; btn.classList.remove("copied"); }, 1200);
+      btn.textContent = "copied";
+      setTimeout(function () { btn.classList.remove("copied"); btn.textContent = "copy"; }, 1400);
     }
     if (navigator.clipboard && window.isSecureContext) {
       navigator.clipboard.writeText(t).then(done);
@@ -202,36 +352,42 @@ const viewerHtml = `<!doctype html>
     }
   }
 
+  function el(tag, cls, txt) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (txt !== undefined) e.textContent = txt;
+    return e;
+  }
+
   function render(notes) {
+    countEl.textContent = pad(notes.length);
+    notesEl.innerHTML = "";
     if (!notes.length) {
-      notesEl.innerHTML = '<div class="empty">No notes yet. Tap the mic in the Murmur app, speak, and hit Save.</div>';
+      var empty = el("div", "empty");
+      empty.appendChild(el("p", null, "> no notes yet"));
+      empty.appendChild(el("p", "hint", "tap the mic in the app, speak, hit save"));
+      notesEl.appendChild(empty);
       return;
     }
-    notesEl.innerHTML = "";
-    notes.forEach(function (n) {
-      var div = document.createElement("div");
-      div.className = "note";
-      var p = document.createElement("div");
-      p.className = "text";
-      p.textContent = n.text;
-      var meta = document.createElement("div");
-      meta.className = "meta";
-      var when = document.createElement("span");
-      when.textContent = ago(n.createdAt) + " - " + new Date(n.createdAt).toLocaleString();
-      var spacer = document.createElement("span");
-      spacer.className = "spacer";
-      var copy = document.createElement("button");
-      copy.textContent = "Copy";
+    notes.forEach(function (n, i) {
+      var card = el("article", "note");
+      card.appendChild(el("span", "idx", pad(i + 1)));
+      card.appendChild(el("p", "text", n.text));
+      var meta = el("div", "meta");
+      meta.appendChild(el("span", "chip", ago(n.createdAt)));
+      if (n.device) meta.appendChild(el("span", "chip", n.device));
+      meta.appendChild(el("span", "spacer"));
+      var copy = el("button", "copy", "copy");
       copy.onclick = function () { copyText(n.text, copy); };
-      var del = document.createElement("button");
-      del.textContent = "Delete";
+      var del = el("button", "del", "delete");
       del.onclick = function () {
         fetch("/notes/" + encodeURIComponent(n.key), { method: "DELETE", headers: authHeader() })
           .then(refresh);
       };
-      meta.appendChild(when); meta.appendChild(spacer); meta.appendChild(copy); meta.appendChild(del);
-      div.appendChild(p); div.appendChild(meta);
-      notesEl.appendChild(div);
+      meta.appendChild(copy);
+      meta.appendChild(del);
+      card.appendChild(meta);
+      notesEl.appendChild(card);
     });
   }
 
@@ -239,19 +395,24 @@ const viewerHtml = `<!doctype html>
     fetch("/notes", { headers: authHeader() })
       .then(function (r) {
         if (r.status === 401) {
-          tokenbar.style.display = "flex";
+          tokenbar.style.display = "block";
           statusEl.textContent = "token needed";
+          statusEl.classList.add("off");
           throw new Error("unauthorized");
         }
         return r.json();
       })
       .then(function (data) {
-        statusEl.textContent = "live - updated " + new Date().toLocaleTimeString();
+        statusEl.textContent = "live";
+        statusEl.classList.remove("off");
         var j = JSON.stringify(data.notes);
         if (j !== lastJson) { lastJson = j; render(data.notes); }
       })
       .catch(function () {
-        statusEl.textContent = "offline - retrying...";
+        if (token) {
+          statusEl.textContent = "reconnecting";
+          statusEl.classList.add("off");
+        }
       });
   }
 

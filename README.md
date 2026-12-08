@@ -56,6 +56,26 @@ npx wrangler deploy
 Your viewer will be at `https://murmur.<your-subdomain>.workers.dev`.
 Put the same URL + token into the app's Server settings.
 
+## CI/CD (GitHub Actions)
+
+`.github/workflows/deploy.yml` runs on every push to `main` (or manually from the Actions tab):
+
+1. builds and signs the APK on the runner (`android/build.sh`)
+2. embeds the APK into the Worker (`server/src/apk.js`)
+3. deploys the Worker to Cloudflare
+4. uploads `murmur.apk` as a workflow artifact
+
+Repository secrets required:
+
+| Secret | What it is |
+|---|---|
+| `CLOUDFLARE_API_TOKEN` | dash.cloudflare.com → My Profile → API Tokens → Create Token → "Edit Cloudflare Workers" template |
+| `CLOUDFLARE_ACCOUNT_ID` | your Cloudflare account id |
+| `KEYSTORE_BASE64` | `murmur.keystore` encoded as base64 |
+| `KEYSTORE_PASSWORD` | keystore password |
+| `KEY_ALIAS` | key alias (`murmur`) |
+| `KEY_PASSWORD` | key password |
+
 ## Speech recognition
 
 v1 uses the phone's built-in recognizer (free, no API key) and lets you pick

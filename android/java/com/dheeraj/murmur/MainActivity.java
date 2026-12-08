@@ -6,6 +6,8 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -18,10 +20,12 @@ import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -46,31 +50,28 @@ public class MainActivity extends Activity {
 
     private static final int REQ_MIC = 1;
     private static final String PREFS = "murmur";
-
-    private static final int COLOR_BG = Color.parseColor("#0F1115");
-    private static final int COLOR_CARD = Color.parseColor("#171A21");
-    private static final int COLOR_STROKE = Color.parseColor("#262A33");
-    private static final int COLOR_TEXT = Color.parseColor("#E7E9EE");
-    private static final int COLOR_MUTED = Color.parseColor("#8A8F9C");
-    private static final int COLOR_ACCENT = Color.parseColor("#5B5BD6");
     private static final int COLOR_RED = Color.parseColor("#E5484D");
 
     private static final String[][] LANGS = {
-            {"en-IN", "English"},
+            {"auto", "auto"},
+            {"en-IN", "english"},
             {"te-IN", "తెలుగు"},
             {"hi-IN", "हिन्दी"},
     };
 
     private SharedPreferences prefs;
+    private boolean night;
+    private int cBg, cText, cMuted, cFaint, cLine;
+
     private TextView status;
     private TextView live;
     private EditText input;
-    private Button micBtn;
+    private ImageButton micBtn;
     private Button saveBtn;
     private Switch romanizeSwitch;
     private final Button[] langBtns = new Button[LANGS.length];
     private SpeechRecognizer recognizer;
-    private String lang = "en-IN";
+    private String lang = "auto";
     private boolean listening = false;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -81,12 +82,28 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        lang = prefs.getString("lang", "en-IN");
-        getWindow().setStatusBarColor(COLOR_BG);
-        getWindow().setNavigationBarColor(COLOR_BG);
+        lang = prefs.getString("lang", "auto");
+        applyTheme();
+        getWindow().setStatusBarColor(cBg);
+        getWindow().setNavigationBarColor(cBg);
+        int flags = 0;
+        if (!night) {
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        }
+        getWindow().getDecorView().setSystemUiVisibility(flags);
         buildUi();
         handleShareIntent(getIntent());
         flushQueue();
+    }
+
+    private void applyTheme() {
+        int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        night = mode == Configuration.UI_MODE_NIGHT_YES;
+        cBg = Color.parseColor(night ? "#0A0A0B" : "#FAFAF9");
+        cText = Color.parseColor(night ? "#E8E8E8" : "#141415");
+        cMuted = Color.parseColor(night ? "#8A8A8E" : "#6B6B70");
+        cFaint = Color.parseColor(night ? "#55555C" : "#9A9AA0");
+        cLine = Color.parseColor(night ? "#222226" : "#E4E4E2");
     }
 
     @Override
@@ -117,7 +134,7 @@ public class MainActivity extends Activity {
             String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
             if (shared != null && !shared.isEmpty()) {
                 input.setText(shared);
-                status.setText("Shared text ready - tap Save");
+                status.setText("shared text ready - tap save");
             }
         }
     }
@@ -126,55 +143,63 @@ public class MainActivity extends Activity {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    private GradientDrawable rounded(int color, int radiusDp) {
+    private GradientDrawable rect(int fill, int radiusDp) {
         GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
+        d.setColor(fill);
         d.setCornerRadius(dp(radiusDp));
         return d;
     }
 
-    private GradientDrawable roundedStroke(int color, int radiusDp, int strokeColor) {
-        GradientDrawable d = rounded(color, radiusDp);
+    private GradientDrawable rectStroke(int fill, int radiusDp, int strokeColor) {
+        GradientDrawable d = rect(fill, radiusDp);
         d.setStroke(dp(1), strokeColor);
         return d;
     }
 
+    private void styleChip(Button b, boolean selected) {
+        b.setBackground(selected ? rect(cText, 6) : rectStroke(Color.TRANSPARENT, 6, cLine));
+        b.setTextColor(selected ? cBg : cMuted);
+    }
+
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(COLOR_BG);
+        scroll.setBackgroundColor(cBg);
         scroll.setFillViewport(true);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(20), dp(20), dp(28));
+        root.setPadding(dp(20), dp(24), dp(20), dp(28));
         scroll.addView(root);
 
-        // Header
+        // Header: wordmark + settings
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
-        title.setText("Murmur");
-        title.setTextSize(28);
-        title.setTextColor(COLOR_TEXT);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        header.addView(title, titleLp);
+        title.setText("MURMUR");
+        title.setTextSize(15);
+        title.setLetterSpacing(0.22f);
+        title.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        title.setTextColor(cText);
+        header.addView(title, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Button settingsBtn = new Button(this);
         settingsBtn.setText("⚙");
-        settingsBtn.setTextSize(18);
-        settingsBtn.setTextColor(COLOR_MUTED);
-        settingsBtn.setBackground(rounded(Color.TRANSPARENT, 20));
+        settingsBtn.setTextSize(16);
+        settingsBtn.setTextColor(cMuted);
+        settingsBtn.setMinWidth(0);
+        settingsBtn.setMinimumWidth(0);
+        settingsBtn.setPadding(dp(10), 0, dp(10), 0);
+        settingsBtn.setBackground(rect(Color.TRANSPARENT, 6));
         settingsBtn.setOnClickListener(v -> openSettings());
-        header.addView(settingsBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        header.addView(settingsBtn, new LinearLayout.LayoutParams(dp(44), dp(40)));
         root.addView(header);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Speak on your phone, read it on your laptop.");
-        subtitle.setTextSize(13);
-        subtitle.setTextColor(COLOR_MUTED);
-        subtitle.setPadding(0, dp(2), 0, dp(18));
+        subtitle.setText("speak on your phone - read here");
+        subtitle.setTextSize(12);
+        subtitle.setTextColor(cMuted);
+        subtitle.setPadding(0, dp(4), 0, dp(20));
         root.addView(subtitle);
 
         // Language chips
@@ -184,10 +209,14 @@ public class MainActivity extends Activity {
             final int idx = i;
             Button b = new Button(this);
             b.setText(LANGS[i][1]);
-            b.setTextSize(14);
+            b.setTextSize(12);
             b.setAllCaps(false);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
-            lp.setMargins(dp(3), 0, dp(3), dp(16));
+            b.setMinWidth(0);
+            b.setMinimumWidth(0);
+            b.setPadding(0, 0, 0, 0);
+            b.setTypeface(Typeface.MONOSPACE);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+            lp.setMargins(dp(2), 0, dp(2), dp(20));
             b.setLayoutParams(lp);
             b.setOnClickListener(v -> {
                 lang = LANGS[idx][0];
@@ -201,12 +230,12 @@ public class MainActivity extends Activity {
         updateLangButtons();
 
         // Mic button
-        micBtn = new Button(this);
-        micBtn.setText("🎤");
-        micBtn.setTextSize(42);
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(140), dp(140));
+        micBtn = new ImageButton(this);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(120), dp(120));
         mlp.gravity = Gravity.CENTER_HORIZONTAL;
         micBtn.setLayoutParams(mlp);
+        micBtn.setPadding(dp(38), dp(38), dp(38), dp(38));
+        micBtn.setScaleType(ImageButton.ScaleType.CENTER_INSIDE);
         micBtn.setOnClickListener(v -> {
             if (listening) stopListening(); else startListening();
         });
@@ -214,31 +243,32 @@ public class MainActivity extends Activity {
         updateMicUi();
 
         status = new TextView(this);
-        status.setTextSize(13);
+        status.setTextSize(11);
+        status.setTypeface(Typeface.MONOSPACE);
         status.setGravity(Gravity.CENTER);
-        status.setTextColor(COLOR_MUTED);
-        status.setPadding(0, dp(10), 0, dp(4));
-        status.setText("Tap the mic and start speaking");
+        status.setTextColor(cMuted);
+        status.setPadding(0, dp(14), 0, dp(2));
+        status.setText("tap the mic and start speaking");
         root.addView(status);
 
         live = new TextView(this);
-        live.setTextSize(13);
+        live.setTextSize(12);
         live.setGravity(Gravity.CENTER);
-        live.setTextColor(COLOR_MUTED);
+        live.setTextColor(cMuted);
         live.setTypeface(Typeface.defaultFromStyle(Typeface.ITALIC));
-        live.setPadding(dp(12), 0, dp(12), dp(8));
+        live.setPadding(dp(12), 0, dp(12), dp(10));
         root.addView(live);
 
-        // Text card
+        // Text area
         input = new EditText(this);
-        input.setHint("Your dictation appears here. You can edit it before saving.");
-        input.setHintTextColor(COLOR_MUTED);
-        input.setTextColor(COLOR_TEXT);
+        input.setHint("your dictation appears here - edit before saving");
+        input.setHintTextColor(cFaint);
+        input.setTextColor(cText);
         input.setMinLines(5);
         input.setGravity(Gravity.TOP);
-        input.setTextSize(16);
-        input.setPadding(dp(14), dp(14), dp(14), dp(14));
-        input.setBackground(roundedStroke(COLOR_CARD, 14, COLOR_STROKE));
+        input.setTextSize(15);
+        input.setPadding(dp(12), dp(12), dp(12), dp(12));
+        input.setBackground(rectStroke(Color.TRANSPARENT, 6, cLine));
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(150));
@@ -249,17 +279,18 @@ public class MainActivity extends Activity {
         LinearLayout toggleRow = new LinearLayout(this);
         toggleRow.setOrientation(LinearLayout.HORIZONTAL);
         toggleRow.setGravity(Gravity.CENTER_VERTICAL);
-        toggleRow.setPadding(0, dp(14), 0, dp(6));
+        toggleRow.setPadding(0, dp(16), 0, dp(8));
         LinearLayout toggleText = new LinearLayout(this);
         toggleText.setOrientation(LinearLayout.VERTICAL);
         TextView toggleTitle = new TextView(this);
-        toggleTitle.setText("English letters");
-        toggleTitle.setTextSize(14);
-        toggleTitle.setTextColor(COLOR_TEXT);
+        toggleTitle.setText("english letters");
+        toggleTitle.setTextSize(12);
+        toggleTitle.setTypeface(Typeface.MONOSPACE);
+        toggleTitle.setTextColor(cText);
         TextView toggleSub = new TextView(this);
-        toggleSub.setText("Write Hindi/Telugu words in English letters");
-        toggleSub.setTextSize(11);
-        toggleSub.setTextColor(COLOR_MUTED);
+        toggleSub.setText("write hindi/telugu words in english letters");
+        toggleSub.setTextSize(10);
+        toggleSub.setTextColor(cFaint);
         toggleText.addView(toggleTitle);
         toggleText.addView(toggleSub);
         toggleRow.addView(toggleText, new LinearLayout.LayoutParams(0,
@@ -273,24 +304,26 @@ public class MainActivity extends Activity {
 
         // Save
         saveBtn = new Button(this);
-        saveBtn.setText("Save to laptop");
-        saveBtn.setTextSize(16);
-        saveBtn.setTextColor(Color.WHITE);
+        saveBtn.setText("save to laptop");
+        saveBtn.setTextSize(13);
+        saveBtn.setTypeface(Typeface.MONOSPACE);
+        saveBtn.setTextColor(cBg);
         saveBtn.setAllCaps(false);
-        saveBtn.setBackground(rounded(COLOR_ACCENT, 14));
+        saveBtn.setBackground(rect(cText, 6));
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        slp.topMargin = dp(10);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        slp.topMargin = dp(12);
         saveBtn.setLayoutParams(slp);
         saveBtn.setOnClickListener(v -> saveNote());
         root.addView(saveBtn);
 
         TextView footer = new TextView(this);
-        footer.setText("Syncs to " + DEFAULT_SERVER.replace("https://", ""));
-        footer.setTextSize(11);
-        footer.setTextColor(COLOR_MUTED);
+        footer.setText("syncs to " + DEFAULT_SERVER.replace("https://", ""));
+        footer.setTextSize(10);
+        footer.setTypeface(Typeface.MONOSPACE);
+        footer.setTextColor(cFaint);
         footer.setGravity(Gravity.CENTER);
-        footer.setPadding(0, dp(14), 0, 0);
+        footer.setPadding(0, dp(16), 0, 0);
         root.addView(footer);
 
         setContentView(scroll);
@@ -298,20 +331,18 @@ public class MainActivity extends Activity {
 
     private void updateLangButtons() {
         for (int i = 0; i < LANGS.length; i++) {
-            boolean selected = LANGS[i][0].equals(lang);
-            langBtns[i].setBackground(rounded(selected ? COLOR_ACCENT : COLOR_CARD, 20));
-            langBtns[i].setTextColor(selected ? Color.WHITE : COLOR_MUTED);
+            styleChip(langBtns[i], LANGS[i][0].equals(lang));
         }
     }
 
     private void updateMicUi() {
         if (micBtn == null) return;
-        micBtn.setText(listening ? "■" : "🎤");
-        micBtn.setTextColor(Color.WHITE);
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(listening ? COLOR_RED : COLOR_ACCENT);
+        bg.setColor(listening ? COLOR_RED : cText);
         micBtn.setBackground(bg);
+        micBtn.setImageResource(listening ? R.drawable.ic_stop : R.drawable.ic_mic);
+        micBtn.setImageTintList(ColorStateList.valueOf(listening ? Color.WHITE : cBg));
     }
 
     private void startListening() {
@@ -320,7 +351,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            status.setText("No speech recognition service on this phone");
+            status.setText("no speech recognition service on this phone");
             return;
         }
         ensureRecognizer();
@@ -337,7 +368,7 @@ public class MainActivity extends Activity {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         updateMicUi();
         live.setText("");
-        status.setText("Stopped. Edit the text, then Save.");
+        status.setText("stopped - edit the text, then save");
     }
 
     private void scheduleRestart(int delayMs) {
@@ -350,7 +381,17 @@ public class MainActivity extends Activity {
         if (!listening || recognizer == null) return;
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
+        if ("auto".equals(lang)) {
+            // Let the engine detect the language; en-IN is the starting point.
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
+            if (Build.VERSION.SDK_INT >= 34) {
+                intent.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true);
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
+                        new String[]{"en-IN", "hi-IN", "te-IN"});
+            }
+        } else {
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
+        }
         intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
         intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
         try {
@@ -365,7 +406,7 @@ public class MainActivity extends Activity {
         recognizer = SpeechRecognizer.createSpeechRecognizer(this);
         recognizer.setRecognitionListener(new RecognitionListener() {
             @Override public void onReadyForSpeech(Bundle params) {
-                status.setText("● Listening...");
+                status.setText("● listening");
             }
             @Override public void onBeginningOfSpeech() {}
             @Override public void onRmsChanged(float rmsdB) {}
@@ -375,26 +416,26 @@ public class MainActivity extends Activity {
                 if (!listening) return;
                 switch (error) {
                     case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
-                        status.setText("Microphone permission needed");
+                        status.setText("microphone permission needed");
                         stopListening();
                         break;
                     case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
-                        status.setText("Restarting...");
+                        status.setText("restarting...");
                         scheduleRestart(1200);
                         break;
                     case SpeechRecognizer.ERROR_NETWORK:
                     case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
-                        status.setText("Network issue - retrying");
+                        status.setText("network issue - retrying");
                         scheduleRestart(2000);
                         break;
                     case SpeechRecognizer.ERROR_AUDIO:
-                        status.setText("Mic hiccup - retrying");
+                        status.setText("mic hiccup - retrying");
                         scheduleRestart(900);
                         break;
                     case SpeechRecognizer.ERROR_NO_MATCH:
                     case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
                     default:
-                        status.setText("● Listening...");
+                        status.setText("● listening");
                         scheduleRestart(500);
                         break;
                 }
@@ -405,7 +446,7 @@ public class MainActivity extends Activity {
                 if (matches != null && !matches.isEmpty()) commit(matches.get(0));
                 live.setText("");
                 if (listening) {
-                    status.setText("● Listening...");
+                    status.setText("● listening");
                     scheduleRestart(400);
                 }
             }
@@ -443,7 +484,7 @@ public class MainActivity extends Activity {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 startListening();
             } else {
-                status.setText("Microphone permission is needed to dictate");
+                status.setText("microphone permission is needed to dictate");
             }
         }
     }
@@ -463,24 +504,24 @@ public class MainActivity extends Activity {
             return;
         }
         if (server().isEmpty()) {
-            status.setText("Set your server URL first");
+            status.setText("set your server URL first");
             openSettings();
             return;
         }
         saveBtn.setEnabled(false);
-        status.setText("Saving...");
+        status.setText("saving...");
         executor.execute(() -> {
             boolean ok = postNote(text);
             main.post(() -> {
                 saveBtn.setEnabled(true);
                 if (ok) {
                     input.setText("");
-                    status.setText("Saved - check your laptop");
+                    status.setText("saved - check your laptop");
                     flushQueue();
                 } else {
                     queueAdd(text);
                     input.setText("");
-                    status.setText("Offline - saved on phone, will retry");
+                    status.setText("offline - saved on phone, will retry");
                 }
             });
         });
@@ -550,12 +591,16 @@ public class MainActivity extends Activity {
         box.addView(serverInput);
 
         EditText tokenInput = new EditText(this);
-        tokenInput.setHint("Secret token");
+        tokenInput.setHint("secret token");
         tokenInput.setText(token());
         tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         box.addView(tokenInput);
 
-        new AlertDialog.Builder(this)
+        int dialogTheme = night
+                ? android.R.style.Theme_Material_Dialog_Alert
+                : android.R.style.Theme_Material_Light_Dialog_Alert;
+
+        new AlertDialog.Builder(this, dialogTheme)
                 .setTitle("Server settings")
                 .setView(box)
                 .setPositiveButton("Save", (d, w) -> {
