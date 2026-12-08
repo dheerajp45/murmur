@@ -1,0 +1,12 @@
+{
+  // Murmur sync server - deploy with: npx wrangler deploy
+  "name": "murmur",
+  "main": "src/index.js",
+  "compatibility_date": "2026-01-28",
+  "kv_namespaces": [
+    {
+      "binding": "NOTES",
+      "id": "ac04ba2a5a9348c98bc98f970919bdab"
+    }
+  ]
+}

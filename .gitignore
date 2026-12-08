@@ -1,0 +1,8 @@
+tools/
+android/build/
+android/murmur.keystore
+server/.dev.vars
+server/token.txt
+server/src/apk.js
+server/node_modules/
+*.zip
