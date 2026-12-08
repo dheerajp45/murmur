@@ -6,3 +6,4 @@ server/token.txt
 server/src/apk.js
 server/node_modules/
 *.zip
+server/.wrangler/
