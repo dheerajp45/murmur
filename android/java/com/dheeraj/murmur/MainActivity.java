@@ -11,6 +11,7 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -28,16 +29,12 @@ import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -54,13 +51,6 @@ public class MainActivity extends Activity {
     private static final String PREFS = "murmur";
     private static final int COLOR_RED = Color.parseColor("#E5484D");
 
-    private static final String[][] LANGS = {
-            {"auto", "auto"},
-            {"en-IN", "english"},
-            {"te-IN", "తెలుగు"},
-            {"hi-IN", "हिन्दी"},
-    };
-
     private SharedPreferences prefs;
     private boolean night;
     private int cBg, cText, cMuted, cFaint, cLine, cSurface, cSurface2;
@@ -70,22 +60,11 @@ public class MainActivity extends Activity {
     private EditText input;
     private ImageButton micBtn;
     private Button saveBtn;
-    private Switch romanizeSwitch;
-    private final Button[] langBtns = new Button[LANGS.length];
     private SpeechRecognizer recognizer;
-    private String lang = "auto";
     private boolean listening = false;
 
-    // auth screen state
-    private boolean signupMode = false;
-    private EditText authUser;
-    private EditText authPass;
-    private Button authBtn;
-    private Button authSwap;
-    private TextView authTitle;
-    private TextView authSub;
+    // auth screen
     private TextView authErr;
-    private String lastAuthError = "could not connect";
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -95,7 +74,6 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        lang = prefs.getString("lang", "auto");
         applyTheme();
         getWindow().setStatusBarColor(cBg);
         getWindow().setNavigationBarColor(cBg);
@@ -104,6 +82,7 @@ public class MainActivity extends Activity {
             flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
         }
         getWindow().getDecorView().setSystemUiVisibility(flags);
+        handleAuthLink(getIntent());
         buildUi();
         handleShareIntent(getIntent());
         flushQueue();
@@ -124,7 +103,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        boolean changed = handleAuthLink(intent);
         handleShareIntent(intent);
+        if (changed) buildUi();
     }
 
     @Override
@@ -141,6 +122,22 @@ public class MainActivity extends Activity {
         }
         executor.shutdown();
         super.onDestroy();
+    }
+
+    private boolean handleAuthLink(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) {
+            return false;
+        }
+        Uri data = intent.getData();
+        if (!"murmur".equals(data.getScheme()) || !"auth".equals(data.getHost())) return false;
+        String token = data.getQueryParameter("token");
+        String user = data.getQueryParameter("username");
+        if (token == null || token.isEmpty()) return false;
+        prefs.edit()
+                .putString("session", token)
+                .putString("username", user == null ? "" : user)
+                .apply();
+        return true;
     }
 
     private void handleShareIntent(Intent intent) {
@@ -242,90 +239,58 @@ public class MainActivity extends Activity {
         card.setPadding(dp(18), dp(18), dp(18), dp(18));
         card.setBackground(rectStroke(cSurface, 12, cLine));
 
-        authTitle = new TextView(this);
-        authTitle.setText(signupMode ? "create account" : "welcome");
-        authTitle.setTextSize(15);
-        authTitle.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        authTitle.setTextColor(cText);
-        card.addView(authTitle);
+        TextView title = new TextView(this);
+        title.setText("welcome");
+        title.setTextSize(15);
+        title.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        title.setTextColor(cText);
+        card.addView(title);
 
-        authSub = new TextView(this);
-        authSub.setText(signupMode
-                ? "pick a username and password - your notes are private to you"
-                : "log in to see your notes");
-        authSub.setTextSize(11);
-        authSub.setTextColor(cMuted);
-        authSub.setPadding(0, dp(4), 0, dp(10));
-        card.addView(authSub);
+        TextView sub = new TextView(this);
+        sub.setText("log in with google to see your notes");
+        sub.setTextSize(11);
+        sub.setTextColor(cMuted);
+        sub.setPadding(0, dp(4), 0, dp(16));
+        card.addView(sub);
 
-        card.addView(label("username"));
-        authUser = new EditText(this);
-        authUser.setHint("your name");
-        styleInput(authUser);
-        authUser.setInputType(InputType.TYPE_CLASS_TEXT);
-        card.addView(authUser);
-
-        card.addView(label("password"));
-        authPass = new EditText(this);
-        authPass.setHint("at least 6 characters");
-        styleInput(authPass);
-        authPass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        card.addView(authPass);
-
-        authBtn = new Button(this);
-        authBtn.setText(signupMode ? "sign up" : "log in");
-        authBtn.setTextSize(13);
-        authBtn.setTypeface(Typeface.MONOSPACE);
-        authBtn.setTextColor(cBg);
-        authBtn.setAllCaps(false);
-        authBtn.setBackground(rect(cText, 6));
+        Button google = new Button(this);
+        google.setText("continue with Google");
+        google.setTextSize(13);
+        google.setTypeface(Typeface.MONOSPACE);
+        google.setTextColor(cBg);
+        google.setAllCaps(false);
+        google.setBackground(rect(cText, 6));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
-        blp.topMargin = dp(16);
-        authBtn.setLayoutParams(blp);
-        authBtn.setOnClickListener(v -> doAuth());
-        card.addView(authBtn);
-
-        authSwap = new Button(this);
-        authSwap.setText(signupMode ? "log in instead" : "create an account instead");
-        authSwap.setTextSize(11);
-        authSwap.setAllCaps(false);
-        authSwap.setTextColor(cMuted);
-        authSwap.setBackground(rect(Color.TRANSPARENT, 6));
-        authSwap.setOnClickListener(v -> {
-            signupMode = !signupMode;
-            buildAuthUi();
+        google.setLayoutParams(blp);
+        google.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse(server().replaceAll("/+$", "") + "/auth/google/start?redirect=app")));
+            } catch (Exception e) {
+                authErr.setText("no browser found on this phone");
+            }
         });
-        card.addView(authSwap);
+        card.addView(google);
 
         authErr = new TextView(this);
         authErr.setTextSize(11);
         authErr.setTextColor(COLOR_RED);
         authErr.setMinHeight(dp(18));
-        authErr.setPadding(dp(2), dp(8), 0, 0);
+        authErr.setPadding(dp(2), dp(10), 0, 0);
         card.addView(authErr);
 
         root.addView(card);
+
+        TextView hint = new TextView(this);
+        hint.setText("after signing in, you'll come back to the app automatically");
+        hint.setTextSize(10);
+        hint.setTextColor(cFaint);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(0, dp(16), 0, 0);
+        root.addView(hint);
+
         setContentView(scroll);
-    }
-
-    private TextView label(String text) {
-        TextView t = new TextView(this);
-        t.setText(text.toUpperCase());
-        t.setTextSize(10);
-        t.setLetterSpacing(0.14f);
-        t.setTypeface(Typeface.MONOSPACE);
-        t.setTextColor(cFaint);
-        t.setPadding(dp(2), dp(12), 0, dp(6));
-        return t;
-    }
-
-    private void styleInput(EditText e) {
-        e.setTextSize(14);
-        e.setTextColor(cText);
-        e.setHintTextColor(cFaint);
-        e.setBackground(rectStroke(cSurface2, 8, cLine));
-        e.setPadding(dp(12), dp(10), dp(12), dp(10));
     }
 
     private void buildNotesUi() {
@@ -333,37 +298,11 @@ public class MainActivity extends Activity {
         LinearLayout root = newRoot(scroll);
         addHeader(root);
 
-        // Language chips
-        LinearLayout langRow = new LinearLayout(this);
-        langRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < LANGS.length; i++) {
-            final int idx = i;
-            Button b = new Button(this);
-            b.setText(LANGS[i][1]);
-            b.setTextSize(12);
-            b.setAllCaps(false);
-            b.setMinWidth(0);
-            b.setMinimumWidth(0);
-            b.setPadding(0, 0, 0, 0);
-            b.setTypeface(Typeface.MONOSPACE);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
-            lp.setMargins(dp(2), 0, dp(2), dp(20));
-            b.setLayoutParams(lp);
-            b.setOnClickListener(v -> {
-                lang = LANGS[idx][0];
-                prefs.edit().putString("lang", lang).apply();
-                updateLangButtons();
-            });
-            langBtns[i] = b;
-            langRow.addView(b);
-        }
-        root.addView(langRow);
-        updateLangButtons();
-
         // Mic button
         micBtn = new ImageButton(this);
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(120), dp(120));
         mlp.gravity = Gravity.CENTER_HORIZONTAL;
+        mlp.topMargin = dp(8);
         micBtn.setLayoutParams(mlp);
         micBtn.setPadding(dp(38), dp(38), dp(38), dp(38));
         micBtn.setScaleType(ImageButton.ScaleType.CENTER_INSIDE);
@@ -406,33 +345,6 @@ public class MainActivity extends Activity {
         input.setLayoutParams(ilp);
         root.addView(input);
 
-        // Romanize toggle
-        LinearLayout toggleRow = new LinearLayout(this);
-        toggleRow.setOrientation(LinearLayout.HORIZONTAL);
-        toggleRow.setGravity(Gravity.CENTER_VERTICAL);
-        toggleRow.setPadding(0, dp(16), 0, dp(8));
-        LinearLayout toggleText = new LinearLayout(this);
-        toggleText.setOrientation(LinearLayout.VERTICAL);
-        TextView toggleTitle = new TextView(this);
-        toggleTitle.setText("english letters");
-        toggleTitle.setTextSize(12);
-        toggleTitle.setTypeface(Typeface.MONOSPACE);
-        toggleTitle.setTextColor(cText);
-        TextView toggleSub = new TextView(this);
-        toggleSub.setText("write hindi/telugu words in english letters");
-        toggleSub.setTextSize(10);
-        toggleSub.setTextColor(cFaint);
-        toggleText.addView(toggleTitle);
-        toggleText.addView(toggleSub);
-        toggleRow.addView(toggleText, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        romanizeSwitch = new Switch(this);
-        romanizeSwitch.setChecked(prefs.getBoolean("romanize", true));
-        romanizeSwitch.setOnCheckedChangeListener((b, checked) ->
-                prefs.edit().putBoolean("romanize", checked).apply());
-        toggleRow.addView(romanizeSwitch);
-        root.addView(toggleRow);
-
         // Save
         saveBtn = new Button(this);
         saveBtn.setText("save to laptop");
@@ -443,7 +355,7 @@ public class MainActivity extends Activity {
         saveBtn.setBackground(rect(cText, 6));
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-        slp.topMargin = dp(12);
+        slp.topMargin = dp(14);
         saveBtn.setLayoutParams(slp);
         saveBtn.setOnClickListener(v -> saveNote());
         root.addView(saveBtn);
@@ -460,14 +372,6 @@ public class MainActivity extends Activity {
         setContentView(scroll);
     }
 
-    private void updateLangButtons() {
-        for (int i = 0; i < LANGS.length; i++) {
-            boolean selected = LANGS[i][0].equals(lang);
-            langBtns[i].setBackground(selected ? rect(cText, 6) : rectStroke(Color.TRANSPARENT, 6, cLine));
-            langBtns[i].setTextColor(selected ? cBg : cMuted);
-        }
-    }
-
     private void updateMicUi() {
         if (micBtn == null) return;
         GradientDrawable bg = new GradientDrawable();
@@ -476,75 +380,6 @@ public class MainActivity extends Activity {
         micBtn.setBackground(bg);
         micBtn.setImageResource(listening ? R.drawable.ic_stop : R.drawable.ic_mic);
         micBtn.setImageTintList(ColorStateList.valueOf(listening ? Color.WHITE : cBg));
-    }
-
-    // ---------- auth ----------
-
-    private void doAuth() {
-        String u = authUser.getText().toString().trim();
-        String p = authPass.getText().toString();
-        if (u.isEmpty() || p.isEmpty()) {
-            authErr.setText("enter username and password");
-            return;
-        }
-        authBtn.setEnabled(false);
-        authErr.setText("");
-        final boolean signup = signupMode;
-        executor.execute(() -> {
-            String[] result = authRequest(signup ? "/auth/signup" : "/auth/login", u, p);
-            main.post(() -> {
-                if (result != null) {
-                    prefs.edit()
-                            .putString("session", result[0])
-                            .putString("username", result[1])
-                            .apply();
-                    buildUi();
-                    flushQueue();
-                } else {
-                    authBtn.setEnabled(true);
-                    authErr.setText(lastAuthError);
-                }
-            });
-        });
-    }
-
-    private String[] authRequest(String path, String user, String pass) {
-        HttpURLConnection c = null;
-        try {
-            URL url = new URL(server().replaceAll("/+$", "") + path);
-            c = (HttpURLConnection) url.openConnection();
-            c.setRequestMethod("POST");
-            c.setConnectTimeout(10000);
-            c.setReadTimeout(10000);
-            c.setDoOutput(true);
-            c.setRequestProperty("Content-Type", "application/json");
-            JSONObject body = new JSONObject();
-            body.put("username", user);
-            body.put("password", pass);
-            try (OutputStream os = c.getOutputStream()) {
-                os.write(body.toString().getBytes("UTF-8"));
-            }
-            int code = c.getResponseCode();
-            InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
-            StringBuilder sb = new StringBuilder();
-            if (is != null) {
-                try (BufferedReader br = new BufferedReader(new InputStreamReader(is, "UTF-8"))) {
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
-                }
-            }
-            JSONObject resp = new JSONObject(sb.toString());
-            if (code >= 200 && code < 300) {
-                return new String[]{resp.getString("token"), resp.getString("username")};
-            }
-            lastAuthError = resp.optString("error", "failed");
-            return null;
-        } catch (Exception e) {
-            lastAuthError = "could not connect to server";
-            return null;
-        } finally {
-            if (c != null) c.disconnect();
-        }
     }
 
     // ---------- speech ----------
@@ -585,17 +420,7 @@ public class MainActivity extends Activity {
         if (!listening || recognizer == null) return;
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        if ("auto".equals(lang)) {
-            // Let the engine detect the language; en-IN is the starting point.
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
-            if (Build.VERSION.SDK_INT >= 34) {
-                intent.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true);
-                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
-                        new String[]{"en-IN", "hi-IN", "te-IN"});
-            }
-        } else {
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
-        }
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
         intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
         intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
         try {
@@ -658,24 +483,16 @@ public class MainActivity extends Activity {
                 ArrayList<String> partial =
                         partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                 if (partial != null && !partial.isEmpty()) {
-                    live.setText(display(partial.get(0)));
+                    live.setText(Romanizer.romanize(partial.get(0)));
                 }
             }
             @Override public void onEvent(int eventType, Bundle params) {}
         });
     }
 
-    private boolean romanizeOn() {
-        return romanizeSwitch == null || romanizeSwitch.isChecked();
-    }
-
-    private String display(String text) {
-        return romanizeOn() ? Romanizer.romanize(text) : text;
-    }
-
     private void commit(String text) {
         if (text == null || text.trim().isEmpty()) return;
-        String out = display(text.trim());
+        String out = Romanizer.romanize(text.trim());
         String existing = input.getText().toString();
         String sep = existing.isEmpty() || existing.endsWith(" ") ? "" : " ";
         input.setText(existing + sep + out);
@@ -772,7 +589,7 @@ public class MainActivity extends Activity {
                     String t = arr.optString(i);
                     if (t.isEmpty()) continue;
                     int code = postNote(t);
-                    if (code == 401 || code == -1 || (code >= 500)) left.put(t);
+                    if (code == 401 || code == -1 || code >= 500) left.put(t);
                 }
                 prefs.edit().putString("queue", left.toString()).apply();
             });

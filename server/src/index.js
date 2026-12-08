@@ -174,6 +174,83 @@ export default {
       return json({ ok: true });
     }
 
+    // ---- Google OAuth ----
+    if (url.pathname === "/auth/google/start") {
+      const clientId = env.GOOGLE_CLIENT_ID;
+      if (!clientId) {
+        return new Response("Google login is not configured on the server yet.", { status: 500 });
+      }
+      const state = randomHex(16);
+      const redirect = url.searchParams.get("redirect") === "app" ? "app" : "web";
+      await env.NOTES.put("oauthstate:" + state, JSON.stringify({ redirect }), { expirationTtl: 600 });
+      const cb = new URL("/auth/google/callback", url.origin).toString();
+      const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+      authUrl.searchParams.set("client_id", clientId);
+      authUrl.searchParams.set("redirect_uri", cb);
+      authUrl.searchParams.set("response_type", "code");
+      authUrl.searchParams.set("scope", "openid email profile");
+      authUrl.searchParams.set("state", state);
+      authUrl.searchParams.set("prompt", "select_account");
+      return Response.redirect(authUrl.toString(), 302);
+    }
+
+    if (url.pathname === "/auth/google/callback") {
+      const state = url.searchParams.get("state") || "";
+      const code = url.searchParams.get("code") || "";
+      const rawState = await env.NOTES.get("oauthstate:" + state);
+      if (rawState) await env.NOTES.delete("oauthstate:" + state);
+      if (!rawState || !code) {
+        return new Response("Login failed - please try again from the app or website.", { status: 400 });
+      }
+      let redirect = "web";
+      try {
+        redirect = JSON.parse(rawState).redirect === "app" ? "app" : "web";
+      } catch {}
+      const clientId = env.GOOGLE_CLIENT_ID;
+      const clientSecret = env.GOOGLE_CLIENT_SECRET;
+      if (!clientId || !clientSecret) {
+        return new Response("Google login is not configured on the server yet.", { status: 500 });
+      }
+      const cb = new URL("/auth/google/callback", url.origin).toString();
+      const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          code,
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: cb,
+          grant_type: "authorization_code",
+        }),
+      });
+      if (!tokenRes.ok) {
+        return new Response("Google token exchange failed - please try again.", { status: 400 });
+      }
+      const tokens = await tokenRes.json();
+      const infoRes = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
+        headers: { Authorization: "Bearer " + tokens.access_token },
+      });
+      if (!infoRes.ok) return new Response("Could not read your Google profile.", { status: 400 });
+      const info = await infoRes.json();
+      const email = (info.email || "").toString().toLowerCase();
+      if (!email) return new Response("Your Google account has no email.", { status: 400 });
+      const userKey = "user:google:" + info.id;
+      if (!(await env.NOTES.get(userKey))) {
+        await env.NOTES.put(
+          userKey,
+          JSON.stringify({ username: email, name: info.name || email, createdAt: Date.now() })
+        );
+      }
+      const token = await createSession(env, email);
+      if (redirect === "app") {
+        return Response.redirect(
+          "murmur://auth?token=" + encodeURIComponent(token) + "&username=" + encodeURIComponent(email),
+          302
+        );
+      }
+      return Response.redirect("/?token=" + encodeURIComponent(token), 302);
+    }
+
     // ---- everything below needs a session ----
     const username = await sessionUser(request, env);
     if (!username) return json({ error: "unauthorized" }, 401);
@@ -398,14 +475,10 @@ const viewerHtml = `<!doctype html>
 
 <section id="authwrap" class="authwrap hidden">
   <div class="authcard">
-    <h2 id="authtitle">Welcome</h2>
-    <p class="sub" id="authsub">Log in to see your notes.</p>
-    <label for="username">username</label>
-    <input id="username" autocomplete="username" autocapitalize="none" spellcheck="false">
-    <label for="password">password</label>
-    <input id="password" type="password" autocomplete="current-password">
-    <button id="authbtn" class="btn btn-primary">log in</button>
-    <p class="swap"><button id="swap" class="btn-link">create an account instead</button></p>
+    <h2>Welcome</h2>
+    <p class="sub">Log in with Google to see your notes.</p>
+    <a id="authbtn" class="btn btn-primary" style="display:block;text-align:center;padding:12px"
+       href="/auth/google/start?redirect=web">continue with Google</a>
     <p id="autherr" class="autherr"></p>
   </div>
 </section>
@@ -424,9 +497,13 @@ const viewerHtml = `<!doctype html>
 
 <script>
 (function () {
+  var qToken = new URLSearchParams(location.search).get("token");
+  if (qToken) {
+    localStorage.setItem("murmur_session", qToken);
+    history.replaceState(null, "", "/");
+  }
   var session = localStorage.getItem("murmur_session") || "";
   var username = localStorage.getItem("murmur_user") || "";
-  var signupMode = false;
 
   var statusEl = document.getElementById("status");
   var authwrap = document.getElementById("authwrap");
@@ -455,45 +532,22 @@ const viewerHtml = `<!doctype html>
     mainEl.classList.remove("hidden");
     logoutBtn.classList.remove("hidden");
     lastJson = "";
+    loadMe();
     refresh();
   }
 
-  document.getElementById("swap").onclick = function () {
-    signupMode = !signupMode;
-    document.getElementById("authtitle").textContent = signupMode ? "Create account" : "Welcome";
-    document.getElementById("authsub").textContent = signupMode
-      ? "Pick a username and password - your notes are private to you."
-      : "Log in to see your notes.";
-    document.getElementById("authbtn").textContent = signupMode ? "sign up" : "log in";
-    this.textContent = signupMode ? "log in instead" : "create an account instead";
-    authErr.textContent = "";
-  };
-
-  document.getElementById("authbtn").onclick = function () {
-    var u = document.getElementById("username").value.trim();
-    var p = document.getElementById("password").value;
-    authErr.textContent = "";
-    if (!u || !p) { authErr.textContent = "enter username and password"; return; }
-    fetch("/auth/" + (signupMode ? "signup" : "login"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: u, password: p })
-    })
+  function loadMe() {
+    fetch("/auth/me", { headers: authHeader() })
       .then(function (r) {
-        return r.json().then(function (d) {
-          if (!r.ok) throw new Error(d.error || "failed");
-          return d;
-        });
+        if (r.status === 401) { showAuth(); throw new Error("unauthorized"); }
+        return r.json();
       })
       .then(function (d) {
-        session = d.token; username = d.username;
-        localStorage.setItem("murmur_session", session);
+        username = d.username;
         localStorage.setItem("murmur_user", username);
-        document.getElementById("password").value = "";
-        showNotes();
       })
-      .catch(function (e) { authErr.textContent = e.message; });
-  };
+      .catch(function () {});
+  }
 
   logoutBtn.onclick = function () {
     fetch("/auth/logout", { method: "POST", headers: authHeader() }).then(showAuth);

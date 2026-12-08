@@ -60,9 +60,20 @@ Put the same URL + token into the app's Server settings.
 
 ## Accounts
 
-Each person creates an account (username + password) in the app or on the website.
-Notes are private per user: stored under `note:<username>:...` in KV, sessions under
-`session:<token>` (30-day expiry). Passwords are hashed with PBKDF2-SHA256.
+Login is "Continue with Google" (OAuth on the Worker, no passwords stored by us).
+Notes are private per Google account: stored under `note:<email>:...` in KV,
+sessions under `session:<token>` (30-day expiry).
+
+Server secrets needed for Google login:
+
+```
+npx wrangler secret put GOOGLE_CLIENT_ID
+npx wrangler secret put GOOGLE_CLIENT_SECRET
+```
+
+Create them at console.cloud.google.com: OAuth consent screen (External, testing),
+then Credentials -> Create credentials -> OAuth client ID -> Web application with
+redirect URI `https://murmur.dheerajp45.workers.dev/auth/google/callback`.
 
 ## CI/CD (GitHub Actions)
 
